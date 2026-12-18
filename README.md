@@ -1,4 +1,4 @@
-# Pham's Chickens — 3x daily SMS reports via GitHub Actions
+# Pham's Chickens — 3x daily email reports via GitHub Actions
 
 No Worker, no Vercel function, no plan upgrade. Two files in the repo you're
 already pushing to, and GitHub runs them on schedule for free.
@@ -25,16 +25,19 @@ HTML, nothing that touches the site.
 ## Secrets
 
 GitHub → your repo → **Settings → Secrets and variables → Actions → New
-repository secret**. Six of them:
+repository secret**. Five of them:
 
 | Name | Value |
 |---|---|
 | `SENSAPHONE_USER` | your Sensaphone.net username |
 | `SENSAPHONE_PASS` | your Sensaphone.net password |
-| `TWILIO_SID` | Account SID, starts with `AC` |
-| `TWILIO_TOKEN` | Auth token |
-| `TWILIO_FROM` | your Twilio number, `+18005551234` |
-| `SMS_TO` | `+17634451162,+18172019844` |
+| `SMTP_USER` | the Gmail address the reports are sent from |
+| `SMTP_PASS` | an app password for that Gmail account, not its normal password |
+| `MAIL_TO` | who gets the report; separate several addresses with commas |
+
+Create the app password at <https://myaccount.google.com/apppasswords>; the
+account needs 2-Step Verification turned on. A different mailbox works too: add
+`SMTP_HOST` and `SMTP_PORT` next to the other values in the workflow file.
 
 Secrets are encrypted, masked in logs, and not visible to anyone who can only
 read the repo. **If the repo is public, Actions logs are public too** — the
@@ -45,7 +48,7 @@ rather the readings not be public, make the repo private (Actions is still free,
 Consider making a second Sensaphone user for this rather than using your own
 admin login, so rotating it later doesn't lock you out of anything else.
 
-## Test before it can text anyone
+## Test before it can email anyone
 
 Actions tab → **Farm report** → **Run workflow** → mode `preview`, slot
 `morning`. It prints the message and sends nothing.
@@ -55,7 +58,7 @@ plus a number in your Sensaphone zone names ("House 3 Temp"). If your zones are
 named differently, everything lands under loose inputs instead of H1/H2/H3 and
 one regex in `classify()` needs adjusting — send me the preview and I'll fix it.
 
-When it looks right, run it again with mode `send` to fire a real text.
+When it looks right, run it again with mode `send` to send a real email.
 
 ## Schedule
 
@@ -64,11 +67,12 @@ cron is UTC-only with no DST handling; the script works out which one is
 actually the right local time and exits quietly on the others. Nothing to change
 in March or November.
 
-**One caveat:** GitHub's scheduled runs are best-effort and often fire 5–30
-minutes late during busy periods, occasionally longer. Fine for a status digest,
-which is why the timing logic keys off the *intended* time rather than the clock
-at run time — a late run still files as the right report. It is not fine for
-emergencies. Keep the Sensaphone's own alarm dialing on for those.
+**One caveat:** GitHub's scheduled runs are best-effort. On this repo they have
+been starting anywhere from one to eight hours after the scheduled time. A late
+run still files as the right report, and it shows the readings as of when it
+actually ran: that time is in the subject and the first line. Fine for a status
+digest. It is not fine for emergencies.
+Keep the Sensaphone's own alarm dialing on for those.
 
 ## Offline watcher (every 10 minutes)
 
@@ -106,7 +110,7 @@ the watcher heartbeat.
 
 ## Notes
 
-- **Failures text you too.** If Sensaphone is unreachable or login is rejected,
+- **Failures email you too.** If Sensaphone is unreachable or login is rejected,
   you get a short "REPORT FAILED" message. Silence at 6am is indistinguishable
   from good news, which is the worst way for this to break.
 - **Device-offline is always flagged.** A dead Sensaphone shows its last known
@@ -114,8 +118,7 @@ the watcher heartbeat.
 - **The morning recap needs data logging enabled** per zone in Sensaphone.net.
   Without it there's no history and the overnight min/max section comes back
   empty.
-- **Cost.** 3/day × 2 recipients ≈ 180 messages/month, ~2 segments each, about
-  $2.80/month plus $1.15 for the number. GitHub Actions is free.
-- US A2P 10DLC or toll-free verification is required for Twilio to reliably
-  deliver to US numbers. Unregistered traffic gets filtered silently. Start that
-  early — it takes a few business days.
+- **Cost.** Free. Gmail and GitHub Actions both cost nothing at this volume.
+- **If the emails stop,** check the Actions tab. A failed run there means the
+  report was built but could not be sent, usually because the app password was
+  removed or changed.
