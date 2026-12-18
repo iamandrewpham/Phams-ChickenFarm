@@ -1,7 +1,7 @@
 /**
- * Pham's Chickens - scheduled SMS status reports
+ * Pham's Chickens - scheduled email status reports
  *
- * Three texts a day, Central time:
+ * Three emails a day, Central time:
  *   6:00a  "morning"  - recap of the 8p-6a blind window (events + temp min/max)
  *   12:00p "lunch"    - current status, short
  *   8:00p  "night"    - current status, short
@@ -591,30 +591,50 @@ function weatherLines(w, slot) {
   return lines;
 }
 
-// ---------------------------------------------------------------- twilio
+// ----------------------------------------------------------------- email
 
-async function sendSms(env, body) {
-  const to = String(env.SMS_TO || '').split(',').map(s => s.trim()).filter(Boolean);
-  if (!to.length) throw new Error('SMS_TO is empty');
-  const text = body.length > 1200 ? body.slice(0, 1190) + '\n...trunc' : body;
-  const results = [];
-  for (const num of to) {
-    const form = new URLSearchParams({ To: num, From: env.TWILIO_FROM, Body: text });
-    const res = await fetch(
-      `https://api.twilio.com/2010-04-01/Accounts/${env.TWILIO_SID}/Messages.json`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: 'Basic ' + btoa(`${env.TWILIO_SID}:${env.TWILIO_TOKEN}`),
-          'Content-Type': 'application/x-www-form-urlencoded'
-        },
-        body: form
-      }
-    );
-    const j = await res.json().catch(() => ({}));
-    results.push({ to: num, ok: res.ok, sid: j.sid, error: j.message });
+/**
+ * Plain-text email over SMTP (Gmail unless SMTP_HOST says otherwise).
+ *   SMTP_USER  the mailbox the report is sent from
+ *   SMTP_PASS  its password - for Gmail, an app password
+ *   MAIL_TO    who gets it, comma-separated
+ * Optional: SMTP_HOST, SMTP_PORT, MAIL_FROM.
+ */
+function subjectFor(slot, body, now) {
+  const bits = [];
+  if (body.includes('REPORT FAILED')) bits.push('REPORT FAILED');
+  const issue = body.split('\n').find(l => l.includes(ALERT));
+  if (issue) bits.push(issue.replace(ALERT, '').trim());
+  if (body.includes(OFFLINE)) bits.push('device OFFLINE');
+  return (bits.length ? ALERT + ' ' : '') + "Pham's Chickens " + slot + ' report' +
+    (bits.length ? ': ' + bits.join(', ') : '') + ' (' + stamp(now) + ')';
+}
+
+async function sendEmail(env, slot, body, now = new Date()) {
+  const to = String(env.MAIL_TO || '').split(',').map(s => s.trim()).filter(Boolean);
+  const missing = ['SMTP_USER', 'SMTP_PASS'].filter(k => !env[k]);
+  if (!to.length) missing.push('MAIL_TO');
+  if (missing.length) {
+    throw new Error('Email is not set up - missing secret(s): ' + missing.join(', '));
   }
-  return results;
+
+  const { default: nodemailer } = await import('nodemailer');
+  const host = env.SMTP_HOST || 'smtp.gmail.com';
+  const port = Number(env.SMTP_PORT) || 465;
+  // Google shows app passwords in four spaced groups; the spaces are not part of it
+  const pass = host === 'smtp.gmail.com'
+    ? String(env.SMTP_PASS).split(' ').join('') : env.SMTP_PASS;
+  const transport = nodemailer.createTransport({
+    host, port, secure: port === 465,
+    auth: { user: env.SMTP_USER, pass }
+  });
+  const info = await transport.sendMail({
+    from: env.MAIL_FROM || { name: "Pham's Chickens", address: env.SMTP_USER },
+    to,
+    subject: subjectFor(slot, body, now),
+    text: body
+  });
+  return { count: to.length, rejected: (info.rejected || []).length };
 }
 
 
@@ -672,7 +692,7 @@ async function main() {
   const arg = process.argv[2];
 
   // preview <slot>  -> print only, send nothing (safe any time)
-  // send <slot>     -> build that slot now and actually text it
+  // send <slot>     -> build that slot now and actually email it
   // (no args)       -> scheduled run; slot comes from the cron that fired
   const preview = arg === 'preview' || env.PREVIEW === '1';
   const forced = (arg === 'preview' || arg === 'send') ? (process.argv[3] || 'morning') : null;
@@ -694,11 +714,13 @@ async function main() {
   console.log('--- ' + slot + ' ---\n' + body + '\n---');
   if (preview) { console.log('(preview - nothing sent)'); return; }
 
-  const results = await sendSms(env, body);
-  for (const r of results) {
-    console.log(r.ok ? `sent to ${r.to} (${r.sid})` : `FAILED to ${r.to}: ${r.error}`);
+  // recipients are counted, not printed: this log is public while the repo is
+  const sent = await sendEmail(env, slot, body, now);
+  console.log('emailed ' + sent.count + ' recipient(s)');
+  if (sent.rejected) {
+    console.error(sent.rejected + ' recipient(s) rejected by the mail server');
+    process.exit(1);
   }
-  if (results.some(r => !r.ok)) process.exit(1);
 }
 
 main().catch(err => { console.error(err); process.exit(1); });
