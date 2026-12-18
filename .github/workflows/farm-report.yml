@@ -26,26 +26,31 @@ on:
         type: choice
         options: [morning, lunch, night]
 
+permissions:
+  contents: read
+
 jobs:
   report:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
-          node-version: '20'
+          node-version: '22'
+
+      - name: Install mail library
+        run: npm install --prefix . --no-save --no-package-lock --no-audit --no-fund nodemailer@10
 
       - name: Build and send
         env:
           SCHEDULE: ${{ github.event.schedule }}
           SENSAPHONE_USER: ${{ secrets.SENSAPHONE_USER }}
           SENSAPHONE_PASS: ${{ secrets.SENSAPHONE_PASS }}
-          TWILIO_SID: ${{ secrets.TWILIO_SID }}
-          TWILIO_TOKEN: ${{ secrets.TWILIO_TOKEN }}
-          TWILIO_FROM: ${{ secrets.TWILIO_FROM }}
-          SMS_TO: ${{ secrets.SMS_TO }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             node scripts/farm-report.mjs "${{ inputs.mode }}" "${{ inputs.slot }}"
